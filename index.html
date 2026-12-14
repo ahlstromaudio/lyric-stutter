@@ -62,8 +62,11 @@
 <body>
   <header>
     <h1>Lyric Stutter</h1>
+    <span id="viewBtns" style="display: flex; gap: 6px">
     <button id="all" aria-pressed="false" title="List every transcribed word in the session, not only the selected audio's">All lyrics</button>
     <button id="follow" aria-pressed="true" title="Pick the word under LUNA's timeline selection">Follow selection</button>
+    </span>
+    <button id="help" class="tour-help" aria-label="Show the tutorial" title="Show the tutorial">?</button>
   </header>
   <div id="status">connecting…</div>
   <button id="unlock" hidden title="Ends an edit LUNA was left holding open, if LUNA stopped responding after a failed Create">Unlock LUNA</button>
@@ -96,6 +99,7 @@
   <footer>Cmd+click a slider to reset it · click a number to type one · Undo twice removes a stutter</footer>
   <script src="vendor/luna.global.js"></script>
   <script src="logic.js"></script>
+  <script src="tour.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

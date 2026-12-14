@@ -2,7 +2,7 @@
     "package_name": "Lyric Stutter",
     "id": "com.connor.lyric-stutter",
     "title": "Lyric Stutter",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "description": "Stutter a sung word into itself: pick a lyric, and repeats of its start lead into it on a new track",
     "categories": [
         "Create",

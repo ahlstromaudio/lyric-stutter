@@ -47,6 +47,13 @@ When the audio you select in LUNA has no lyrics yet, a highlighted **Transcribe 
 appears. It runs LUNA's own lyric transcription on the selected clips (with progress), and the
 words show up once it finishes. The bar goes away when the selected audio has lyrics.
 
+## v0.7
+
+- A short tutorial walks through the window the first time Lyric Stutter opens on a computer.
+  The **?** button in the title bar shows it again. "Seen" is kept in LUNA's preferences
+  (context `com.connor.lyric-stutter`, key `tutorialSeen`), so it shows once per computer, not
+  once per session.
+
 ## v0.6
 
 - Clicking a word moves LUNA's playhead to it.

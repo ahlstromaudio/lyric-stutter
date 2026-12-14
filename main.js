@@ -393,12 +393,59 @@ async function connect() {
     }
   }
   Luna.bindShortcuts(luna);
+  void help.firstRun(luna.preferences.context('com.connor.lyric-stutter')).catch(() => undefined);
   await luna.sessions.ready();
   luna.sessions.focused.onChange(() => run(bindSession()));
   luna.sessions.items.onChange(() => run(bindSession()));
   luna.status.onChange(() => { if (luna.status.value === 'disconnected') say('reconnecting…'); });
   await bindSession();
 }
+
+// ---- Tutorial ----
+
+const TOUR_STEPS = [
+  {
+    title: 'Welcome to Lyric Stutter',
+    body: '<p>Lyric Stutter repeats the start of a sung word on a new track, so the vocal stutters into it.</p><p>This quick tour shows each part of the window. It takes about a minute.</p>',
+  },
+  {
+    title: 'Select a vocal',
+    target: ['#transcribeBar', '#words'],
+    body: '<p>Select a vocal clip in LUNA. Its transcribed words appear here.</p><p>No words yet? Click <b>Transcribe Lyrics</b> and LUNA works out where each word is sung.</p>',
+  },
+  {
+    title: 'Pick a word',
+    target: '#words',
+    body: '<p>Click the word you want to stutter into. LUNA\'s playhead jumps to it so you can hear it.</p><p>Use <b>Find a word</b> above to search long lyrics. Greyed words have no timing yet.</p>',
+  },
+  {
+    title: 'Follow selection and All lyrics',
+    target: '#viewBtns',
+    body: '<p><b>Follow selection</b> picks the word under LUNA\'s timeline selection, so you can choose by selecting in the edit window.</p><p><b>All lyrics</b> lists every transcribed word in the session, not only the selected clip\'s.</p>',
+  },
+  {
+    title: 'Shape the stutter',
+    target: '#panel .grid',
+    body: '<p><b>Repeats</b> and <b>Grid</b> set an even stutter. Turn on <b>Accelerate</b> to make the repeats speed up into the word.</p><p><b>Slice</b> is how much of each repeat plays, <b>Build-up</b> is the gain of the first repeat (the rest rise to 0 dB), and <b>Fades</b> smooth the slice edges.</p>',
+  },
+  {
+    title: 'Check the preview',
+    target: '#preview',
+    body: '<p>The preview draws each repeat leading into the word, so you can see the rhythm before you make it.</p><p>Cmd+click a slider to reset it, or click its number to type a value.</p>',
+  },
+  {
+    title: 'Create it',
+    target: '#panel .actions',
+    body: '<p><b>Create stutter track</b> puts the slices on a new track under the vocal. Your original audio isn\'t touched.</p><p>Don\'t like it? Press Undo twice in LUNA to remove it.</p>',
+  },
+  {
+    title: 'That\'s it',
+    target: '#help',
+    body: '<p>Click <b>?</b> any time to see this tour again.</p>',
+  },
+];
+
+const help = AddOnTour.setup({ name: 'com.connor.lyric-stutter', steps: TOUR_STEPS, icon: 'icon.png', button: $('help') });
 
 wireControls();
 renderPanel();
