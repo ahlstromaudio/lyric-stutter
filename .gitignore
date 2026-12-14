@@ -1,0 +1,6 @@
+node_modules/
+*.zip
+*.lunaaddon
+.DS_Store
+.claude/settings.local.json
+.env

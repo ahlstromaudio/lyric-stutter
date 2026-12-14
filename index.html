@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Lyric Stutter</title>
+  <!-- Colors and type from the LUNA UI Kit's list-window pattern (tokens.css). -->
+  <link rel="stylesheet" href="tokens.css">
+  <style>
+    :root { color-scheme: dark; --accent: var(--luna-list-color-current, #FFBB00); --line: var(--luna-list-color-border, #111314);
+            --panel: var(--luna-list-color-column-header, #2B2D2F); --dim: var(--luna-list-color-text-detail, #BAC3CA); }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--luna-list-color-list-body, #1A1B1D);
+           color: var(--luna-list-color-text-row, #F0F5F8); font: 12px/1.35 var(--luna-list-font-family, -apple-system, system-ui, sans-serif); }
+    header { background: var(--luna-list-color-window-chrome, #484C4F); padding: 6px 8px; display: flex; gap: 6px; align-items: center; }
+    header h1 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--luna-list-color-text-title, #E5F5FF); }
+    button, select, input[type=number] { font: inherit; color: inherit; background: #2B2D2F; border: 1px solid var(--line); border-radius: 3px; padding: 3px 8px; }
+    button { cursor: pointer; }
+    button:hover { background: #34373A; }
+    button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    button[aria-pressed="true"] { background: #3D454B; border-color: #6B7A85; }
+    button:disabled { opacity: .45; cursor: default; }
+    #status { padding: 4px 8px; color: var(--dim); min-height: 22px; }
+    #status:empty { display: none; }
+    #status.err { color: #ff8a80; }
+    #unlock { margin: 0 8px 6px; }
+    #unlock[hidden] { display: none; }
+    #transcribeBar { margin: 6px 8px 0; padding: 6px 8px; display: flex; gap: 8px; align-items: center; border-radius: 4px;
+                     background: rgba(255, 187, 0, .12); border: 1px solid var(--accent); }
+    #transcribeBar[hidden] { display: none; }
+    #transcribeNote { flex: 1; color: var(--luna-list-color-text-row, #F0F5F8); }
+    #transcribe { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+    #transcribe:hover:not(:disabled) { background: #ffcb3d; }
+    .filter { padding: 6px 8px 0; }
+    .filter input { width: 100%; font: inherit; color: inherit; background: #111314; border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; }
+    #words { flex: 1; min-height: 120px; overflow-y: auto; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+    .line { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px 0; border-bottom: 1px solid #222426; }
+    .w { border: 0; background: none; padding: 2px 5px; border-radius: 3px; }
+    .w:hover { background: #34373A; }
+    .w[aria-pressed="true"] { background: var(--accent); color: #111; }
+    .w.unplaced { color: #6f777d; }
+    .empty { color: var(--dim); padding: 20px 12px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+    #panel { border-top: 1px solid var(--line); background: var(--panel); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+    .picked { display: flex; align-items: baseline; gap: 8px; }
+    .picked b { font-size: 16px; color: var(--accent); }
+    .picked span { color: var(--dim); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #preview { width: 100%; height: 54px; background: #111314; border: 1px solid var(--line); border-radius: 3px; display: block; }
+    .grid { display: grid; grid-template-columns: 92px 1fr 64px; gap: 6px 8px; align-items: center; }
+    .grid label { color: var(--luna-list-color-text-header, #CBD3D8); }
+    .grid output { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); cursor: text; border-radius: 3px; padding: 1px 3px; }
+    .grid output:hover { background: #34373A; color: inherit; }
+    .grid output .typed { width: 100%; font: inherit; color: inherit; text-align: right; background: #111314; border: 1px solid var(--accent); border-radius: 3px; padding: 0 3px; }
+    .grid input[type=range] { width: 100%; }
+    .seg { display: flex; gap: 2px; grid-column: 2 / -1; flex-wrap: wrap; }
+    .seg button { padding: 2px 7px; }
+    #panel.accelerating .even, #panel:not(.accelerating) .accel { display: none; }
+    .actions { display: flex; gap: 6px; }
+    #create { flex: 1; background: #3a3320; border-color: #7a6420; font-weight: 600; }
+    #create:hover:not(:disabled) { background: #4a4126; }
+    footer { padding: 4px 8px; color: var(--luna-list-color-text-index, #AEB8C0); font-size: 11px; border-top: 1px solid var(--line); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Lyric Stutter</h1>
+    <button id="all" aria-pressed="false" title="List every transcribed word in the session, not only the selected audio's">All lyrics</button>
+    <button id="follow" aria-pressed="true" title="Pick the word under LUNA's timeline selection">Follow selection</button>
+  </header>
+  <div id="status">connecting…</div>
+  <button id="unlock" hidden title="Ends an edit LUNA was left holding open, if LUNA stopped responding after a failed Create">Unlock LUNA</button>
+  <div id="transcribeBar" hidden>
+    <span id="transcribeNote"></span>
+    <button id="transcribe" title="Run LUNA's lyric transcription on the selected audio, to get each word's timing">Transcribe Lyrics</button>
+  </div>
+  <div class="filter"><input id="filter" type="search" placeholder="Find a word…" aria-label="Find a word"></div>
+  <main id="words" aria-label="Transcribed lyrics"></main>
+  <section id="panel">
+    <div class="picked"><b id="word">—</b><span id="where">Pick a word above, or select it in LUNA.</span></div>
+    <svg id="preview" viewBox="0 0 400 54" preserveAspectRatio="none" aria-label="Stutter preview"></svg>
+    <div class="grid">
+      <label>Feel</label><div class="seg"><button id="accel" aria-pressed="false" title="Repeats start slow and speed up into the word">Accelerate</button></div>
+      <label class="even" for="repeats">Repeats</label><input class="even" id="repeats" type="range" min="1" max="16" step="1"><output class="even" id="repeatsOut"></output>
+      <label class="even">Grid</label><div class="seg even" id="gridSeg" role="group" aria-label="Grid"></div>
+      <label class="accel">Over</label><div class="seg accel" id="spanSeg" role="group" aria-label="Roll length"></div>
+      <label class="accel">Fastest</label><div class="seg accel" id="fastestSeg" role="group" aria-label="Fastest repeat"></div>
+      <label class="accel">Curve</label><div class="seg accel" id="curveSeg" role="group" aria-label="Speed-up curve"></div>
+      <label for="slice">Slice</label><input id="slice" type="range" min="5" max="100" step="1" title="How much of each repeat's note plays"><output id="sliceOut"></output>
+      <label for="nudge">Nudge start</label><input id="nudge" type="range" min="-60" max="60" step="1"><output id="nudgeOut"></output>
+      <label for="ramp">Build-up</label><input id="ramp" type="range" min="-36" max="0" step="1" title="Clip gain of the first repeat; the rest rise evenly to 0 dB"><output id="rampOut"></output>
+      <label for="fade">Fades</label><input id="fade" type="range" min="0" max="20" step="1"><output id="fadeOut"></output>
+    </div>
+    <div class="actions">
+      <button id="show" title="Scroll LUNA's timeline to the word">Show in LUNA</button>
+      <button id="create">Create stutter track</button>
+    </div>
+  </section>
+  <footer>Cmd+click a slider to reset it · click a number to type one · Undo twice removes a stutter</footer>
+  <script src="vendor/luna.global.js"></script>
+  <script src="logic.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

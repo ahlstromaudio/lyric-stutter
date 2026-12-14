@@ -1,0 +1,21 @@
+LUNA ui-kit
+Copyright 2026 Universal Audio, Inc.
+
+Except for third-party material identified below, this product is licensed under
+the Apache License, Version 2.0. See the LICENSE file, or
+http://www.apache.org/licenses/LICENSE-2.0.
+
+The web style's guidance (styles/web) is adapted from GoogleChrome Modern Web Guidance,
+by Google and its contributors, revision 0de95f41c0cb075ef5da691fdf0fa973e6c637f6.
+https://github.com/GoogleChrome/modern-web-guidance-src/tree/0de95f41c0cb075ef5da691fdf0fa973e6c637f6
+The upstream documentation and guides are licensed under Creative Commons
+Attribution 4.0 International (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+The ui-kit adapts and selects that guidance for LUNA contracts, supported features,
+and offline use. The upstream project attributes portions of its documentation
+to MDN Web Docs by Mozilla Contributors and W3C, WHATWG, and IETF specifications.
+Upstream software code is separately licensed under Apache-2.0.
+Compatibility facts are selected from MDN browser-compat-data 8.1.7 (CC0-1.0)
+and feature identifiers from web-features 3.45.0 (Apache-2.0).
+https://github.com/mdn/browser-compat-data
+https://github.com/web-platform-dx/web-features
