@@ -1,7 +1,8 @@
 # Lyric Stutter (prototype)
 
 Pick a sung word, and Lyric Stutter repeats the start of it on a new track, on a rhythmic grid,
-so the repeats lead straight into the word on the vocal ("li-li-li-light"). One undo removes it.
+so the repeats lead straight into the word on the vocal ("li-li-li-light"). **Try Another**
+swaps it for a new take.
 
 ![Lyric Stutter on the mock engine](screenshot-mock.png)
 
@@ -13,8 +14,11 @@ so the repeats lead straight into the word on the vocal ("li-li-li-light"). One 
    under the selection start. Clicking a word in the list also moves LUNA's playhead to it
    (a loop range you drew stays put).
 2. Set it up:
-   - **Accelerate** off: **Repeats** (1 to 16) evenly spaced on a **Grid** (1/4 to 1/32,
-     triplets included).
+   - **Accelerate** off: **Repeats** (1 to 16) spaced on a **Grid** (1/4 to 1/32) with a
+     **Feel**: *Straight* (even steps), *Dotted* or *Triplet* (on LUNA's own dotted and triplet
+     grid lines, which start again at every bar, so a dotted step is cut short at the bar line)
+     or *Swing* (long-short pairs, the off-beat at the triplet position). Feel starts as LUNA's
+     grid modifier until you pick one.
    - **Accelerate** on: the repeats start slow and speed up until the word. **Over** is how
      long the roll lasts (1 beat to 4 bars, a bar being 4 beats), **Fastest** the last repeat
      (1/32, 1/64 or 1/128) and **Curve** how it speeds up: *Halving* (each repeat twice as fast
@@ -36,7 +40,13 @@ so the repeats lead straight into the word on the vocal ("li-li-li-light"). One 
 3. The strip previews the repeats (amber, brighter = louder) against the word (blue).
 4. **Create stutter track** makes a track named "Stutter <word>" right under the vocal's
    track (in the same folder), with one clip per repeat.
-   That is two undo steps: the track and its clips, then their gains and fades.
+   That is two undo steps: the track and its clips, then their gains and fades. On a warped
+   vocal it is one more step per repeat (see v0.8).
+5. **Try Another** undoes the last stutter and writes a new take of it: a few more or fewer
+   repeats (or the next Accelerate curve), another slice length and build-up, same grid and
+   feel. The sliders show the take's settings. It only works while the stutter is the newest
+   thing in LUNA's undo history, so it never undoes your own edits.
+6. **Undo All** removes the last stutter in one click: its track, clips, gains and fades.
 
 No audio is processed. Each repeat is a short clip playing the vocal's own recording from the
 word's start, so it is instant, lossless, and the clips stay editable in LUNA. The stutter
@@ -46,6 +56,46 @@ bus, or drop a filter or delay on it for more character).
 When the audio you select in LUNA has no lyrics yet, a highlighted **Transcribe Lyrics** bar
 appears. It runs LUNA's own lyric transcription on the selected clips (with progress), and the
 words show up once it finishes. The bar goes away when the selected audio has lyrics.
+
+## v0.9
+
+- **Undo All**: one click removes the last stutter. While it is still the newest edit in
+  LUNA's undo history, that is one step back through it (`session.undoTo()`), as Try Another
+  does. Once you have edited something else, LUNA's undo can't skip over your edit, so the
+  stutter's track is deleted instead (one new undo step) and your edits stay. Off, with the
+  reason on hover, when there is nothing to remove. After it, Try Another is off until the next
+  stutter.
+- The last stutter's record now lives in the session's own storage
+  (`com.connor.lyric-stutter.last`, a write LUNA keeps out of the undo history), so each
+  session remembers its own stutter across the window closing and LUNA restarting.
+
+## v0.8 (LUNA Builder SDK 3.1.3, LUNA 3.1.3)
+
+- **Feel**: dotted, triplet and swing spacing for even repeats, placed with the SDK's
+  `timeline.gridTicks()` on LUNA's own grid lines. Swing is built from the straight grid
+  (long-short pairs), because LUNA's `swing` grid modifier spaces lines as triplets do. Feel is
+  for even repeats; with Accelerate on it is hidden (Accelerate sets its own spacing).
+- **Clean slices on warped vocals**: a word on a warped or time-stretched clip is placed where
+  it is heard (through the warp markers), and each repeat is copied from the vocal with
+  `seg.copyRange()`, which keeps the clip's gain and time stretch and puts its warp markers back
+  in the right places. Unwarped vocals keep the old, faster path (new clips on the recording,
+  one undo step). A copy can't run inside a batch transaction, so a warped stutter is one undo
+  step per repeat, capped at 48 repeats so Try Another can always reach back in LUNA's
+  64-entry undo history. The build-up goes on top of the vocal's own clip gain.
+- **Try Another**: undoes the last stutter in one step back through LUNA's undo history
+  (`session.undoTo()`), to the entry just before it, then writes a new variation. Off (with the
+  reason on hover) once anything else was edited. The last stutter is remembered in LUNA's
+  preferences, so Try Another still works after the window is closed and opened again.
+- **A window closed mid-edit**: LUNA 3.1.3 unloads a closed Add On window at once, and LUNA
+  keeps a batch transaction open after its page is gone. Each batch is noted in LUNA's
+  preferences (`openEdit`) while open; when the window opens again and finds one, it ends it
+  with `session.abortTransaction()`. A "Keep this window open" note shows while writing.
+- Clip gain stays on the clip's gain control inside the second transaction rather than SDK
+  3.1.3's `clip.gain.set()`: that call is one undo step per clip, moves the selection, and
+  waits for LUNA to answer, so it can't run inside a batch.
+- Manifest: `sdk_version` and `min_luna_version` 3.1.3 (undo history needs it); the unused
+  `engines` field is gone. `unload_on_close` stays `true`: nothing here needs to keep running
+  while closed, and every edit is either finished, recovered on reopen, or undone by LUNA.
 
 ## v0.7
 
@@ -102,21 +152,21 @@ Now:
 - Regression tests run the mock with `holdBatchPushes: true` (LUNA's batch behavior) and
   check that a stalled step aborts and leaves no transaction open.
 
-## Limits (v0.6)
+## Limits
 
 - Only transcribed lyrics have word timing. Lines typed on the lyric ruler can't be used.
 - LUNA doesn't tell an Add On which word you clicked on its lyric ruler, so picking is in the
   window or by timeline selection.
-- Placing a word on the timeline assumes the vocal clip has no warp markers (it maps source
-  time to ticks linearly). A warped clip may put the stutter slightly off.
+- A warped vocal whose tempo differs between the word and the stutter's place is copied
+  exactly only where the tempo is the same (an SDK `copyRange` limit).
 - Pitch-rising or tape-speed stutters need real audio processing (bounce, process in the page,
   re-import). Left for a v2.
-- Tested only against the SDK's mock LUNA so far. Two things to confirm on a real LUNA:
+- Tested only against the SDK's mock LUNA so far (`npm test`: 44 tests). Two things to confirm on a real LUNA:
   that clip gain and batch fades written inside one transaction land on the new clips, and
   the lyric word units (the SDK's evidence says nanoseconds; one line of its quick start says
   seconds). If words land in the wrong place, the units are the first suspect.
 
-Built with `@uaudio/luna-builder-sdk` 3.1.2.
+Built with `@uaudio/luna-builder-sdk` 3.1.3.
 
 | File | Purpose |
 |---|---|

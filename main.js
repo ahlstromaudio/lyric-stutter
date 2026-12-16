@@ -11,6 +11,10 @@ let showAll = false; // false: list only the words of the audio selected in LUNA
 let busy = false;
 let sessionOffs = [];
 const opts = { ...AddOnLogic.DEFAULTS };
+let feelChosen = false; // until the user picks a Feel, it follows LUNA's grid modifier
+let prefs; // this Add On's LUNA preference context: survives the window closing
+// Try Another: the last stutter's undo record, the settings it varies, and how many tries so far.
+let last = null; // { record, base, attempt }
 
 const say = (text, err = false) => { $('status').textContent = text; $('status').classList.toggle('err', err); };
 const off = (list) => { for (const u of list.splice(0)) u(); };
@@ -88,7 +92,7 @@ function renderPanel() {
   showOut('nudgeOut', `${opts.nudgeMs > 0 ? '+' : ''}${opts.nudgeMs} ms`);
   showOut('rampOut', opts.rampDb === 0 ? 'flat' : `${opts.rampDb} dB`);
   showOut('fadeOut', opts.fadeMs ? `${opts.fadeMs} ms` : 'off');
-  for (const [seg, key] of [['gridSeg', 'grid'], ['spanSeg', 'span'], ['fastestSeg', 'fastest'], ['curveSeg', 'curve']]) {
+  for (const [seg, key] of [['gridSeg', 'grid'], ['feelSeg', 'feel'], ['spanSeg', 'span'], ['fastestSeg', 'fastest'], ['curveSeg', 'curve']]) {
     for (const b of $(seg).children) b.setAttribute('aria-pressed', String(b.dataset.value === opts[key]));
   }
   $('accel').setAttribute('aria-pressed', String(opts.accelerate));
@@ -101,19 +105,23 @@ function renderPanel() {
     $('preview').innerHTML = '';
     $('create').disabled = true;
     $('show').disabled = true;
+    renderAgain();
     return;
   }
   const { word, placement } = picked;
+  const warped = AddOnLogic.isWarped(tl, placement.clip);
   $('word').textContent = word.word;
-  $('where').textContent = `bar ${barBeat(tl, placement.tick)} on ${placement.track.name.value ?? 'track'} · "${word.lineText}"`;
+  $('where').textContent = `bar ${barBeat(tl, placement.tick)} on ${placement.track.name.value ?? 'track'}${warped ? ' (warped)' : ''} · "${word.lineText}"`;
+  $('where').title = warped ? 'This clip is warped or stretched: each repeat is copied with its stretch, so slices stay clean (one undo step per repeat).' : '';
   const plan = AddOnLogic.plan(session, word, placement, opts);
   const lens = plan.map((r) => r.sourceStopNs - r.sourceStartNs);
   const lo = Math.min(...lens);
   const hi = Math.max(...lens);
   showOut('sliceOut', `${opts.slicePercent}%`);
   $('sliceOut').title = lo === hi ? `${ms(lo)} per repeat` : `${ms(hi)} down to ${ms(lo)} per repeat`;
-  const problem = AddOnLogic.problem(plan);
+  const problem = AddOnLogic.problem(plan, { warped });
   $('create').disabled = busy || !!problem;
+  renderAgain();
   $('show').disabled = false;
   if (problem) say(problem, true);
   else if ($('status').classList.contains('err')) say('');
@@ -131,7 +139,7 @@ function drawPreview(plan, word, placement) {
   const x = (t) => pad + ((t - from) / span) * (W - 2 * pad);
   const step = AddOnLogic.gridTicks(opts.grid);
   let svg = '';
-  if (opts.accelerate) for (const r of plan) svg += `<line x1="${x(r.startTick)}" x2="${x(r.startTick)}" y1="0" y2="54" stroke="#2a2d30"/>`;
+  if (opts.accelerate || opts.feel !== 'straight') for (const r of plan) svg += `<line x1="${x(r.startTick)}" x2="${x(r.startTick)}" y1="0" y2="54" stroke="#2a2d30"/>`;
   else for (let t = placement.tick; t >= from - 1; t -= step) svg += `<line x1="${x(t)}" x2="${x(t)}" y1="0" y2="54" stroke="#2a2d30"/>`;
   for (const r of plan) {
     const op = Math.pow(10, r.gainDb / 20) * 0.85 + 0.15;
@@ -151,11 +159,13 @@ function wireControls() {
       const b = document.createElement('button');
       b.textContent = label(c);
       b.dataset.value = c;
-      b.onclick = () => { opts[key] = c; renderPanel(); };
+      b.onclick = () => { opts[key] = c; userChanged(); renderPanel(); };
       $(id).appendChild(b);
     }
   };
   seg('gridSeg', 'grid', Object.keys(AddOnLogic.GRIDS));
+  seg('feelSeg', 'feel', Object.keys(AddOnLogic.FEELS), (c) => c[0].toUpperCase() + c.slice(1));
+  $('feelSeg').addEventListener('click', () => { feelChosen = true; });
   seg('spanSeg', 'span', Object.keys(AddOnLogic.SPANS));
   seg('fastestSeg', 'fastest', Object.keys(AddOnLogic.FASTEST));
   seg('curveSeg', 'curve', Object.keys(AddOnLogic.CURVES), (c) => c[0].toUpperCase() + c.slice(1));
@@ -164,7 +174,7 @@ function wireControls() {
   const bind = (id, key) => {
     const slider = $(id);
     const out = $(`${id}Out`);
-    const setTo = (v) => { opts[key] = v; slider.value = v; renderPanel(); };
+    const setTo = (v) => { opts[key] = v; slider.value = v; userChanged(); renderPanel(); };
     slider.value = opts[key];
     slider.oninput = () => setTo(Number(slider.value));
     slider.addEventListener('pointerdown', (e) => {
@@ -210,7 +220,9 @@ function wireControls() {
   bind('nudge', 'nudgeMs');
   bind('ramp', 'rampDb');
   bind('fade', 'fadeMs');
-  $('accel').onclick = () => { opts.accelerate = !opts.accelerate; renderPanel(); };
+  $('accel').onclick = () => { opts.accelerate = !opts.accelerate; userChanged(); renderPanel(); };
+  $('again').onclick = () => run(tryAnother());
+  $('undoAll').onclick = () => run(undoAll());
   $('filter').oninput = renderWords;
   $('all').onclick = () => {
     showAll = !showAll;
@@ -230,17 +242,15 @@ function wireControls() {
 
 // ---------- actions ----------
 
-async function create() {
-  if (!picked || busy) return;
-  busy = true; // also pauses refresh(): no reads or reloads while LUNA holds the edit open
+/** Busy while writing: pauses refresh() (no reads while LUNA holds an edit open) and shows the keep-open note. */
+async function writing(fn) {
+  if (busy) return;
+  busy = true;
   $('unlock').hidden = true;
+  $('busyNote').hidden = false;
   renderPanel();
-  say('Writing the stutter…');
   try {
-    const { word, placement } = picked;
-    const plan = AddOnLogic.plan(session, word, placement, opts);
-    const track = await AddOnLogic.create(session, word, placement, plan, opts);
-    say(`Made "${track.name.value ?? 'Stutter'}": ${plan.length} repeats into "${word.word}". Undo twice to remove it (gains and fades, then the track).`);
+    return await fn();
   } catch (e) {
     // The transaction was aborted; if LUNA still seems stuck, the button ends whatever edit
     // it is holding open.
@@ -248,9 +258,99 @@ async function create() {
     throw e;
   } finally {
     busy = false;
+    $('busyNote').hidden = true;
     renderPanel();
     if (refreshWanted) run(refresh());
   }
+}
+
+/** Write the stutter for the picked word with `settings`, noting it for Try Another. */
+async function build(settings) {
+  const { word, placement } = picked;
+  const plan = AddOnLogic.plan(session, word, placement, settings);
+  const { track, record } = await AddOnLogic.build(session, word, placement, plan, settings);
+  return { track, record, plan, word };
+}
+
+function create() {
+  if (!picked) return;
+  return writing(async () => {
+    say('Writing the stutter…');
+    const { track, record, plan, word } = await build(opts);
+    await remember({ record, base: { ...opts }, attempt: 0 });
+    say(`Made "${track.name.value ?? 'Stutter'}": ${plan.length} repeats into "${word.word}". Not quite it? Try Another.`);
+  });
+}
+
+/** A control changed by hand: Try Another now varies the new settings. */
+function userChanged() {
+  if (last && !busy) { last.base = null; last.attempt = 0; }
+}
+
+/** Keep the last stutter's record, here and in the session (LUNA 3.1.3 unloads a closed window). */
+async function remember(value) {
+  last = value;
+  renderAgain();
+  await AddOnLogic.remember(session, value).catch(() => undefined);
+}
+
+function renderAgain() {
+  const btn = $('again');
+  const mine = !!last && !!session && last.record.sessionUid === session.id;
+  btn.hidden = !mine;
+  if (mine) {
+    const why = AddOnLogic.tryAnotherProblem(session, last.record);
+    btn.disabled = busy || !!why;
+    btn.title = why || 'Undo the last stutter and make a new variation of it';
+  }
+  const undo = $('undoAll');
+  const why = session ? AddOnLogic.undoAllProblem(session, mine ? last.record : null) : 'Open a session in LUNA.';
+  undo.disabled = busy || !!why;
+  undo.title = why || 'Remove the last stutter: its track, clips, gains and fades';
+}
+
+/**
+ * Remove everything the last stutter made, in one click: one step back through LUNA's undo
+ * history while it is the newest edit, else its track is deleted and later edits stay.
+ */
+function undoAll() {
+  if (!last) return;
+  return writing(async () => {
+    const name = last.record.trackName || 'the stutter';
+    const how = await AddOnLogic.undoAll(session, last.record);
+    await remember(null);
+    say(how === 'undone' ? `Undid "${name}".` : `Removed "${name}". Your edits since then are kept.`);
+  });
+}
+
+/**
+ * Undo the last stutter back through LUNA's undo history, then build a new variation of it:
+ * same word, grid and feel, a nearby repeat count (or curve), slice length and build-up.
+ */
+function tryAnother() {
+  if (!last) return;
+  return writing(async () => {
+    const { record } = last;
+    const word = words.find((w) => w.key === record.wordKey);
+    const placement = word && AddOnLogic.placements(session, word).find((p) => p.track.id === record.vocalTrackId && p.clip.id === record.vocalClipId);
+    if (!placement) throw new Error("The last stutter's word is no longer on the timeline, so there is nothing to try again.");
+    say('Undoing the last stutter…');
+    await AddOnLogic.undoLast(session, record);
+    await AddOnLogic.loadClips(session);
+    picked = { word, placement: AddOnLogic.placements(session, word).find((p) => p.track.id === record.vocalTrackId && p.clip.id === record.vocalClipId) ?? placement };
+    const base = last.base ?? { ...opts };
+    const attempt = last.attempt + 1;
+    Object.assign(opts, AddOnLogic.variation(base, attempt));
+    syncSliders();
+    say(`Writing take ${attempt + 1}…`);
+    const { track, record: next } = await build(opts);
+    await remember({ record: next, base, attempt });
+    say(`Take ${attempt + 1}: ${AddOnLogic.describe(opts)} on "${track.name.value ?? 'Stutter'}". Try Another again, or keep it.`);
+  });
+}
+
+function syncSliders() {
+  for (const [id, key] of [['repeats', 'repeats'], ['slice', 'slicePercent'], ['nudge', 'nudgeMs'], ['ramp', 'rampDb'], ['fade', 'fadeMs']]) $(id).value = opts[key];
 }
 
 async function unlock() {
@@ -372,6 +472,17 @@ async function bindSession() {
   await session.ready();
   await session.musical.ready();
   await session.lyrics.load();
+  await recoverOpenEdit();
+  await session.undoHistory.load().catch(() => undefined);
+  sessionOffs.push(session.undoUid.onChange(() => renderAgain()));
+  const saved = await AddOnLogic.recall(session).catch(() => undefined);
+  last = saved?.record?.sessionUid === session.id ? saved : null;
+  // Feel starts as LUNA's grid modifier (dotted, triplet, swing), until picked here.
+  const followGrid = () => {
+    const feel = AddOnLogic.FEEL_FOR_MODIFIER[session.context.gridModifier?.value];
+    if (!feelChosen && feel && feel !== opts.feel) { opts.feel = feel; renderPanel(); }
+  };
+  if (session.context.gridModifier) { followGrid(); sessionOffs.push(session.context.gridModifier.onChange(followGrid)); }
   sessionOffs.push(session.lyrics.onChange(() => run(refresh())));
   sessionOffs.push(session.tracks.onChange(() => run(refresh())));
   sessionOffs.push(session.musical.timeline.onChange(() => renderPanel()));
@@ -380,6 +491,20 @@ async function bindSession() {
   }
   say('');
   await refresh();
+}
+
+/**
+ * LUNA 3.1.3 unloads a closed window at once, and LUNA keeps a batch transaction open after the
+ * page that began it is gone. Each batch is noted in a preference while it is open (see
+ * AddOnLogic.journal); one still noted when the window opens again was cut off, so end it.
+ */
+async function recoverOpenEdit() {
+  const open = await prefs?.get('openEdit').catch(() => undefined);
+  if (!open) return;
+  await prefs.set('openEdit', null).catch(() => undefined);
+  if (open.sessionUid !== session.id) return;
+  const ended = await session.abortTransaction().catch(() => false);
+  if (ended) say(`The window closed during "${open.name}", so LUNA's unfinished edit was ended and undone.`);
 }
 
 async function connect() {
@@ -393,7 +518,12 @@ async function connect() {
     }
   }
   Luna.bindShortcuts(luna);
-  void help.firstRun(luna.preferences.context('com.connor.lyric-stutter')).catch(() => undefined);
+  prefs = luna.preferences.context('com.connor.lyric-stutter');
+  AddOnLogic.journal = {
+    begin: (s, name) => prefs.set('openEdit', { sessionUid: s.id, name, at: Date.now() }),
+    end: () => prefs.set('openEdit', null),
+  };
+  void help.firstRun(prefs).catch(() => undefined);
   await luna.sessions.ready();
   luna.sessions.focused.onChange(() => run(bindSession()));
   luna.sessions.items.onChange(() => run(bindSession()));
@@ -426,7 +556,7 @@ const TOUR_STEPS = [
   {
     title: 'Shape the stutter',
     target: '#panel .grid',
-    body: '<p><b>Repeats</b> and <b>Grid</b> set an even stutter. Turn on <b>Accelerate</b> to make the repeats speed up into the word.</p><p><b>Slice</b> is how much of each repeat plays, <b>Build-up</b> is the gain of the first repeat (the rest rise to 0 dB), and <b>Fades</b> smooth the slice edges.</p>',
+    body: '<p><b>Repeats</b> and <b>Grid</b> set an even stutter, and <b>Feel</b> puts it on LUNA\'s grid straight, dotted, as triplets or swung. Turn on <b>Accelerate</b> to make the repeats speed up into the word.</p><p><b>Slice</b> is how much of each repeat plays, <b>Build-up</b> is the gain of the first repeat (the rest rise to 0 dB), and <b>Fades</b> smooth the slice edges.</p>',
   },
   {
     title: 'Check the preview',
@@ -436,7 +566,17 @@ const TOUR_STEPS = [
   {
     title: 'Create it',
     target: '#panel .actions',
-    body: '<p><b>Create stutter track</b> puts the slices on a new track under the vocal. Your original audio isn\'t touched.</p><p>Don\'t like it? Press Undo twice in LUNA to remove it.</p>',
+    body: '<p><b>Create stutter track</b> puts the slices on a new track under the vocal. Your original audio isn\'t touched. On a warped vocal, each slice keeps its stretch.</p>',
+  },
+  {
+    title: 'Try Another',
+    target: ['#again', '#panel .actions'],
+    body: '<p>Not quite it? <b>Try Another</b> undoes the last stutter and makes a new take: a few more or fewer repeats, a different slice length and build-up. Your grid and feel stay.</p><p>It works until you edit something else in LUNA, so it never undoes your own work.</p>',
+  },
+  {
+    title: 'Undo All',
+    target: ['#undoAll', '#panel .actions'],
+    body: '<p>Changed your mind? <b>Undo All</b> removes the last stutter in one click: its track, clips, gains and fades.</p><p>If you edited something else since, only the stutter track goes, and your edits stay.</p>',
   },
   {
     title: 'That\'s it',

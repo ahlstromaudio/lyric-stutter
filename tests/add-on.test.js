@@ -329,4 +329,315 @@ describe('Lyric Stutter', () => {
     const words = logic.words(session);
     expect(logic.selectedWords(session, words, { tracks: [take.id], start: 40 * B, stop: 44 * B }).length).toBeGreaterThan(0);
   });
+
+  describe('Feel: dotted, triplet and swing on LUNA\'s grid (SDK 3.1.3 gridTicks)', () => {
+    const starts = (session, feel, repeats, tick = 8 * B) => {
+      const [hello] = logic.words(session);
+      return logic.plan(session, hello, { tick }, { repeats, grid: '1/16', feel }).map((r) => r.startTick / B);
+    };
+
+    it('puts triplet repeats on LUNA\'s triplet lines, ending on the word', async () => {
+      const { session } = await connected();
+      expect(starts(session, 'triplet', 3)).toEqual([7.5, 7.5 + 1 / 6, 7.5 + 2 / 6].map((x) => Math.round(x * B) / B));
+    });
+
+    it('puts dotted repeats on LUNA\'s dotted lines, which start again at the bar', async () => {
+      const { session } = await connected();
+      // Dotted 1/16 from bar 2 (beat 4): 4, 4.375 ... 7.375, 7.75; the last step is cut at bar 3.
+      expect(starts(session, 'dotted', 3)).toEqual([7, 7.375, 7.75]);
+    });
+
+    it('swings: every second sixteenth moves to the triplet position', async () => {
+      const { session } = await connected();
+      expect(starts(session, 'swing', 4)).toEqual([7, 7 + 1 / 3, 7.5, 7 + 5 / 6].map((x) => Math.round(x * B) / B));
+    });
+
+    it('keeps the pattern when the word is off the grid, still landing on the word', async () => {
+      const { session } = await connected();
+      const off = B / 10;
+      const on = starts(session, 'swing', 4).map((t) => t * B);
+      const shifted = starts(session, 'swing', 4, 8 * B + off).map((t) => t * B);
+      expect(shifted).toEqual(on.map((t) => t + off));
+      const [hello] = logic.words(session);
+      const plan = logic.plan(session, hello, { tick: 8 * B + off }, { repeats: 4, grid: '1/16', feel: 'swing', slicePercent: 100 });
+      expect(plan[plan.length - 1].stopTick).toBe(8 * B + off);
+    });
+
+    it('straight keeps the even steps, and Accelerate ignores the feel', async () => {
+      const { session } = await connected();
+      expect(starts(session, 'straight', 4)).toEqual([7, 7.25, 7.5, 7.75]);
+      const [hello] = logic.words(session);
+      const acc = { accelerate: true, span: '1 beat', fastest: '1/32', curve: 'halving' };
+      expect(logic.plan(session, hello, { tick: 8 * B }, { ...acc, feel: 'triplet' })).toEqual(logic.plan(session, hello, { tick: 8 * B }, acc));
+    });
+
+    it('refuses a feel that runs past the session start', async () => {
+      const { session } = await connected();
+      const [hello] = logic.words(session);
+      expect(logic.problem(logic.plan(session, hello, { tick: B }, { repeats: 8, grid: '1/8', feel: 'dotted' }))).toMatch(/before the session start/);
+    });
+
+    it('maps LUNA\'s grid modifier to a feel', () => {
+      expect(Object.keys(logic.FEEL_FOR_MODIFIER).map((m) => logic.FEEL_FOR_MODIFIER[m])).toEqual(['straight', 'dotted', 'triplet', 'swing']);
+    });
+  });
+
+  describe('clean slices on a warped vocal (SDK 3.1.3 copyRange)', () => {
+    // Warp the vocal: a marker pins clip tick 4B (timeline 8B, 4 s) to 1.6 s of the source, so
+    // the first 1.6 s plays over 2 s and the rest (16.4 s of source) over 16 s.
+    const warp = async (ctx) => {
+      const clip = ctx.session.playlistFor(ctx.session.tracks.byId('Vocal')).clips.items[0];
+      await clip.warps.load();
+      await clip.warps.set({ start: 4 * B, sourceStart: 1.6e9 });
+      await settle(ctx);
+      await clip.warps.reload();
+      await logic.loadClips(ctx.session);
+      return clip;
+    };
+
+    it('places a word where the warped clip plays it', async () => {
+      const ctx = await connected();
+      const clip = await warp(ctx);
+      const tl = ctx.session.musical.timeline;
+      expect(logic.isWarped(tl, clip)).toBe(true);
+      const [hello] = logic.words(ctx.session);
+      const [p] = logic.placements(ctx.session, hello);
+      expect(p.tick).toBe(Math.round(tl.tickAtSeconds(4 + (0.4 / 16.4) * 16)));
+      // The SDK's own mapping through the markers agrees.
+      const { sourceStartNs } = await clip.sourceRangeAt(p.tick, p.tick + B);
+      expect(Math.abs(sourceStartNs - 2e9)).toBeLessThan(1e6);
+    });
+
+    it('an unwarped vocal is not treated as warped', async () => {
+      const { session } = await connected();
+      const clip = session.playlistFor(session.tracks.byId('Vocal')).clips.items[0];
+      expect(logic.isWarped(session.musical.timeline, clip)).toBe(false);
+    });
+
+    it('copies each slice with LUNA\'s copy, renames it, and adds gains and fades after', async () => {
+      const ctx = await connected({ holdBatchPushes: true });
+      const { engine, session } = ctx;
+      const vocal = await warp(ctx);
+      const [hello] = logic.words(session);
+      const [p] = logic.placements(session, hello);
+      const plan = logic.plan(session, hello, p, { repeats: 3, grid: '1/16', slicePercent: 50, rampDb: -6 });
+      const copies = [];
+      const real = Luna.CompiledClip.prototype.copyRange;
+      Luna.CompiledClip.prototype.copyRange = function (...a) { copies.push(a); return real.apply(this, a); };
+      const before = engine.transactions.length;
+      let track;
+      try {
+        track = await logic.create(session, hello, p, plan, { fadeMs: 4 });
+      } finally {
+        Luna.CompiledClip.prototype.copyRange = real;
+      }
+      await settle(ctx);
+      expect(engine.transactionsOpen('abc')).toBe(0);
+      // The track alone, one copy per repeat (each its own step), then names, gains and fades.
+      expect(engine.transactions.slice(before)).toEqual(Array(5).fill(['begin', 'commit']).flat());
+      expect(copies.map(([from, to, o]) => [from, to - from, o.toTick, o.trackUid])).toEqual(plan.map((r) => [p.tick, r.stopTick - r.startTick, r.startTick, track.id]));
+      const lane = session.playlistFor(track);
+      await lane.clips.load();
+      await lane.clips.membersReady();
+      await settle(ctx);
+      const clips = [...lane.clips.items].sort((a, b) => a.start.value - b.start.value);
+      expect(clips.map((c) => c.name.value)).toEqual(['Stutter hello 1', 'Stutter hello 2', 'Stutter hello 3']);
+      expect(clips.map((c) => c.gain.value)).toEqual([-6, -3, 0]);
+      const want = await vocal.sourceRangeAt(p.tick, p.tick + (plan[0].stopTick - plan[0].startTick));
+      for (const c of clips) expect(c.sourceStart.value).toBe(want.sourceStartNs);
+      await lane.compiledClips.load();
+      await settle(ctx);
+      expect(lane.compiledClips.inOrder().every((s) => s.fadeIn.value && s.fadeOut.value)).toBe(true);
+      // The copies play the word too, but stay off the word list's placements.
+      await logic.loadClips(session);
+      expect(logic.placements(session, hello).map((x) => x.track.id)).toEqual(['Vocal']);
+    });
+
+    it('removes the half-made track and unlocks LUNA when a copy stalls', async () => {
+      const ctx = await connected({ holdBatchPushes: true });
+      const { engine, session } = ctx;
+      await warp(ctx);
+      const [hello] = logic.words(session);
+      const [p] = logic.placements(session, hello);
+      const plan = logic.plan(session, hello, p, { repeats: 3 });
+      const real = Luna.CompiledClip.prototype.copyRange;
+      let calls = 0;
+      Luna.CompiledClip.prototype.copyRange = function (...a) { return ++calls === 2 ? new Promise(() => {}) : real.apply(this, a); };
+      try {
+        await expect(logic.create(session, hello, p, plan, { deadlineMs: 200 })).rejects.toThrow(/LUNA did not answer/);
+      } finally {
+        Luna.CompiledClip.prototype.copyRange = real;
+      }
+      await settle(ctx);
+      expect(engine.transactionsOpen('abc')).toBe(0);
+      expect(session.tracks.items.some((t) => /^Stutter/.test(t.name.value ?? ''))).toBe(false);
+    });
+
+    it('caps the repeats on a warped vocal so Try Another can always reach back', async () => {
+      const plan = Array.from({ length: logic.MAX_WARPED_REPEATS + 1 }, (_, i) => ({ startTick: i, stopTick: i + 1 }));
+      expect(logic.problem(plan)).toBe('');
+      expect(logic.problem(plan, { warped: true })).toMatch(/at most 48/);
+    });
+  });
+
+  describe('Try Another (SDK 3.1.3 undo history)', () => {
+    // The mock lists undo entries but does not record one for a batch; LUNA does. These tests
+    // add the entry LUNA would add when the stutter lands.
+    const built = async (ctx, entry = 'Lyric Stutter "hello"') => {
+      const { engine, session } = ctx;
+      const earlier = engine.addUndoEntry('abc', 'Earlier edit');
+      await settle(ctx);
+      const [hello] = logic.words(session);
+      const [p] = logic.placements(session, hello);
+      const realCreate = logic.create;
+      logic.create = async (...a) => { const t = await realCreate(...a); engine.addUndoEntry('abc', entry); return t; };
+      try {
+        const out = await logic.build(session, hello, p, logic.plan(session, hello, p, { repeats: 2 }), { entrySettleMs: 0 });
+        await settle(ctx);
+        return { ...out, earlier, hello, p };
+      } finally {
+        logic.create = realCreate;
+      }
+    };
+
+    it('notes the undo entries before and after the stutter', async () => {
+      const ctx = await connected();
+      const { record, earlier, track } = await built(ctx);
+      expect(record.beforeUid).toBe(earlier);
+      expect(record.afterUid).not.toBe(earlier);
+      expect(record.afterUid).toBe(ctx.session.undoUid.value);
+      expect(record.trackId).toBe(track.id);
+      expect(logic.tryAnotherProblem(ctx.session, record)).toBe('');
+    });
+
+    it('undoes back to just before the stutter, and its track is gone', async () => {
+      const ctx = await connected();
+      const { session } = ctx;
+      const { record } = await built(ctx);
+      await logic.undoLast(session, record);
+      await settle(ctx);
+      expect(session.undoUid.value).toBe(record.beforeUid);
+      expect(session.tracks.byId(record.trackId)).toBeUndefined();
+      // Going again is refused: the newest entry is no longer the stutter's.
+      expect(logic.tryAnotherProblem(session, record)).toMatch(/edited after/);
+    });
+
+    it('is off once something else was edited after the stutter', async () => {
+      const ctx = await connected();
+      const { record } = await built(ctx);
+      ctx.engine.addUndoEntry('abc', 'Volume Change');
+      await settle(ctx);
+      expect(logic.tryAnotherProblem(ctx.session, record)).toMatch(/edited after/);
+      await expect(logic.undoLast(ctx.session, record)).rejects.toThrow(/edited after/);
+      expect(ctx.session.tracks.byId(record.trackId)).toBeDefined();
+    });
+
+    it('is off in another session, or before any stutter', async () => {
+      const ctx = await connected();
+      const { record } = await built(ctx);
+      expect(logic.tryAnotherProblem(ctx.session, undefined)).toMatch(/Create a stutter first/);
+      expect(logic.tryAnotherProblem(ctx.session, { ...record, sessionUid: 'other' })).toMatch(/Create a stutter first/);
+    });
+
+    it('varies the stutter the same way for the same attempt, within the sliders\' ranges', () => {
+      const base = { ...logic.DEFAULTS, repeats: 4, slicePercent: 75, rampDb: -18, feel: 'triplet' };
+      const a = logic.variation(base, 1);
+      expect(logic.variation(base, 1)).toEqual(a);
+      const seen = new Set();
+      for (let n = 1; n <= 12; n++) {
+        const v = logic.variation(base, n);
+        expect(v.repeats).toBeGreaterThanOrEqual(1);
+        expect(v.repeats).toBeLessThanOrEqual(16);
+        expect(v.slicePercent).toBeGreaterThanOrEqual(20);
+        expect(v.slicePercent).toBeLessThanOrEqual(100);
+        expect(v.rampDb).toBeGreaterThanOrEqual(-36);
+        expect(v.rampDb).toBeLessThanOrEqual(0);
+        expect([v.grid, v.feel]).toEqual([base.grid, base.feel]);
+        seen.add(logic.describe(v));
+      }
+      expect(seen.size).toBeGreaterThan(4);
+      const acc = logic.variation({ ...base, accelerate: true, curve: 'halving' }, 1);
+      expect(acc.curve).toBe('smooth');
+      expect(logic.describe(acc)).toMatch(/^smooth curve/);
+    });
+  });
+
+  it('notes every batch outside LUNA while it is open, also when it is aborted', async () => {
+    const ctx = await connected({ holdBatchPushes: true });
+    const { session } = ctx;
+    const log = [];
+    logic.journal = { begin: async (s, name) => log.push(['begin', s.id, name]), end: async (s) => log.push(['end', s.id]) };
+    try {
+      await logic.guardedTransaction(session, 'ok', async () => undefined);
+      await expect(logic.guardedTransaction(session, 'stalls', () => new Promise(() => {}), 100)).rejects.toThrow(/did not answer/);
+    } finally {
+      logic.journal = undefined;
+    }
+    expect(log).toEqual([['begin', 'abc', 'ok'], ['end', 'abc'], ['begin', 'abc', 'stalls'], ['end', 'abc']]);
+    expect(ctx.engine.transactionsOpen('abc')).toBe(0);
+  });
+
+  describe('Undo All', () => {
+    const made = async (ctx) => {
+      const { engine, session } = ctx;
+      engine.addUndoEntry('abc', 'Earlier edit');
+      await settle(ctx);
+      const [hello] = logic.words(session);
+      const [p] = logic.placements(session, hello);
+      const realCreate = logic.create;
+      logic.create = async (...a) => { const t = await realCreate(...a); engine.addUndoEntry('abc', 'Lyric Stutter "hello"'); return t; };
+      try {
+        const out = await logic.build(session, hello, p, logic.plan(session, hello, p, { repeats: 2 }), { entrySettleMs: 0 });
+        await settle(ctx);
+        return out;
+      } finally {
+        logic.create = realCreate;
+      }
+    };
+
+    it('steps back through the undo history while the stutter is the newest edit', async () => {
+      const ctx = await connected();
+      const { record } = await made(ctx);
+      expect(logic.undoAllProblem(ctx.session, record)).toBe('');
+      expect(await logic.undoAll(ctx.session, record)).toBe('undone');
+      await settle(ctx);
+      expect(ctx.session.undoUid.value).toBe(record.beforeUid);
+      expect(ctx.session.tracks.byId(record.trackId)).toBeUndefined();
+      expect(logic.undoAllProblem(ctx.session, record)).toMatch(/already gone/);
+    });
+
+    it('deletes only the stutter track, keeping a later edit, once the user edited since', async () => {
+      const ctx = await connected();
+      const { record } = await made(ctx);
+      const later = ctx.engine.addUndoEntry('abc', 'Volume Change');
+      await settle(ctx);
+      expect(await logic.undoAll(ctx.session, record)).toBe('deleted');
+      await settle(ctx);
+      expect(ctx.session.tracks.byId(record.trackId)).toBeUndefined();
+      expect(ctx.session.tracks.byId('Vocal')).toBeDefined();
+      // No undo was sent: the later edit is still in the history, not undone.
+      expect(ctx.session.undoHistory.byId(later)?.state.value).not.toBe('redo');
+    });
+
+    it('has nothing to do before any stutter', async () => {
+      const { session } = await connected();
+      expect(logic.undoAllProblem(session, null)).toMatch(/Nothing to undo/);
+      await expect(logic.undoAll(session, null)).rejects.toThrow(/Nothing to undo/);
+    });
+
+    it('keeps the last stutter in the session, outside the undo history', async () => {
+      const ctx = await connected();
+      const { session } = ctx;
+      expect(await logic.recall(session)).toBeUndefined();
+      const before = session.undoUid.value;
+      await logic.remember(session, { record: { trackId: 't1' }, attempt: 0 });
+      await logic.remember(session, { record: { trackId: 't2' }, attempt: 1 });
+      await settle(ctx);
+      expect(await logic.recall(session)).toEqual({ record: { trackId: 't2' }, attempt: 1 });
+      expect(session.undoUid.value).toBe(before);
+      await logic.remember(session, null);
+      await settle(ctx);
+      expect(await logic.recall(session)).toBeUndefined();
+    });
+  });
 });

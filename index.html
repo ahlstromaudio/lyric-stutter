@@ -56,6 +56,11 @@
     .actions { display: flex; gap: 6px; }
     #create { flex: 1; background: #3a3320; border-color: #7a6420; font-weight: 600; }
     #create:hover:not(:disabled) { background: #4a4126; }
+    #again { background: #203a33; border-color: #207a64; font-weight: 600; }
+    #again:hover:not(:disabled) { background: #264a41; }
+    #again[hidden], #busyNote[hidden] { display: none; }
+    .hint { color: var(--dim); font-size: 11px; }
+    .grid .hint { grid-column: 2 / -1; }
     footer { padding: 4px 8px; color: var(--luna-list-color-text-index, #AEB8C0); font-size: 11px; border-top: 1px solid var(--line); }
   </style>
 </head>
@@ -80,9 +85,11 @@
     <div class="picked"><b id="word">—</b><span id="where">Pick a word above, or select it in LUNA.</span></div>
     <svg id="preview" viewBox="0 0 400 54" preserveAspectRatio="none" aria-label="Stutter preview"></svg>
     <div class="grid">
-      <label>Feel</label><div class="seg"><button id="accel" aria-pressed="false" title="Repeats start slow and speed up into the word">Accelerate</button></div>
+      <label>Speed</label><div class="seg"><button id="accel" aria-pressed="false" title="Repeats start slow and speed up into the word">Accelerate</button></div>
       <label class="even" for="repeats">Repeats</label><input class="even" id="repeats" type="range" min="1" max="16" step="1"><output class="even" id="repeatsOut"></output>
       <label class="even">Grid</label><div class="seg even" id="gridSeg" role="group" aria-label="Grid"></div>
+      <label class="even">Feel</label><div class="seg even" id="feelSeg" role="group" aria-label="Feel" title="Where the repeats sit on LUNA's grid: straight, dotted, triplet or swung"></div>
+      <span class="accel"></span><div class="hint accel">Feel is for even repeats: Accelerate sets its own spacing.</div>
       <label class="accel">Over</label><div class="seg accel" id="spanSeg" role="group" aria-label="Roll length"></div>
       <label class="accel">Fastest</label><div class="seg accel" id="fastestSeg" role="group" aria-label="Fastest repeat"></div>
       <label class="accel">Curve</label><div class="seg accel" id="curveSeg" role="group" aria-label="Speed-up curve"></div>
@@ -94,9 +101,12 @@
     <div class="actions">
       <button id="show" title="Scroll LUNA's timeline to the word">Show in LUNA</button>
       <button id="create">Create stutter track</button>
+      <button id="again" hidden title="Undo the last stutter and make a new variation of it">Try Another</button>
+      <button id="undoAll" disabled title="Nothing to undo: make a stutter first.">Undo All</button>
     </div>
+    <div class="hint" id="busyNote" hidden>Keep this window open until it's done: closing it stops the edit.</div>
   </section>
-  <footer>Cmd+click a slider to reset it · click a number to type one · Undo twice removes a stutter</footer>
+  <footer>Cmd+click a slider to reset it · click a number to type one · Try Another makes a new take · Undo All removes the last stutter</footer>
   <script src="vendor/luna.global.js"></script>
   <script src="logic.js"></script>
   <script src="tour.js"></script>

@@ -2,17 +2,14 @@
     "package_name": "Lyric Stutter",
     "id": "com.connor.lyric-stutter",
     "title": "Lyric Stutter",
-    "version": "0.7.0",
+    "version": "0.9.0",
     "description": "Stutter a sung word into itself: pick a lyric, and repeats of its start lead into it on a new track",
     "categories": [
         "Create",
         "Editing"
     ],
-    "sdk_version": "3.1.2",
-    "min_luna_version": "3.1.2",
-    "engines": [
-        "luna"
-    ],
+    "sdk_version": "3.1.3",
+    "min_luna_version": "3.1.3",
     "html": "index.html",
     "icon": "icon.png",
     "target": "window",
@@ -20,6 +17,6 @@
     "show_with_session": false,
     "unload_on_close": true,
     "width": 460,
-    "height": 740,
+    "height": 780,
     "screenshot": "screenshot.png"
 }

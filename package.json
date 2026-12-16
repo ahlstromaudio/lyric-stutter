@@ -1,7 +1,7 @@
 {
   "name": "lyric_stutter",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.9.0",
   "type": "module",
   "description": "Lyric Stutter, a LUNA Add On built with @uaudio/luna-builder-sdk",
   "scripts": {
